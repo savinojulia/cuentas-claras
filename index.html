@@ -526,6 +526,16 @@ details.help ol { margin: 0 0 12px; padding-left: 22px; display: grid; gap: 6px;
       <option value="grafito">Grafito y lima suave</option>
     </select>
   </div>
+  <div class="palette-row">
+    <label for="zoom" class="sub" style="font-weight:700">Tamaño de la página</label>
+    <select id="zoom">
+      <option value="0.8">Más chica</option>
+      <option value="0.9">Chica</option>
+      <option value="1">Normal</option>
+      <option value="1.1">Grande</option>
+      <option value="1.2">Más grande</option>
+    </select>
+  </div>
 </div>
 
 <!-- Panel para anotar -->
@@ -2009,6 +2019,16 @@ function applyPalette(key) {
 }
 $("#palette").onchange = (e) => { applyPalette(e.target.value); try { localStorage.setItem("cuentas-claras-paleta", e.target.value); } catch (e) {} };
 try { applyPalette(localStorage.getItem("cuentas-claras-paleta") || "pastel"); } catch (e) { applyPalette("pastel"); }
+
+// Tamaño de la página: achica o agranda todo (letras, botones y espacios). Queda guardado en este navegador.
+const ZOOMS = ["0.8", "0.9", "1", "1.1", "1.2"];
+function applyZoom(z) {
+  z = ZOOMS.includes(z) ? z : "1";
+  document.body.style.zoom = z === "1" ? "" : z;
+  $("#zoom").value = z;
+}
+$("#zoom").onchange = (e) => { applyZoom(e.target.value); try { localStorage.setItem("cuentas-claras-zoom", e.target.value); } catch (e) {} };
+try { applyZoom(localStorage.getItem("cuentas-claras-zoom") || "1"); } catch (e) { applyZoom("1"); }
 
 /* ---------- Arranque ---------- */
 $("#fSave").disabled = true;
