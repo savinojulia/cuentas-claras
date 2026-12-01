@@ -273,6 +273,15 @@ details.help ol { margin: 0 0 12px; padding-left: 22px; display: grid; gap: 6px;
 .formbtns { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; }
 .formbtns .btn { flex: 1 1 160px; min-height: 56px; font-size: 1.05rem; }
 .danger { background: transparent; border: 2px solid var(--out); color: var(--out); }
+.catwrap { max-width: 640px; margin: 0 auto; display: grid; gap: 14px; }
+.catwrap h3 { font-size: 1.1rem; margin-top: 6px; }
+.catlist { display: grid; gap: 8px; }
+.catrow { display: flex; align-items: center; gap: 10px; }
+.catrow input { flex: 1; min-width: 0; }
+.catrow .btn { flex: none; min-height: 44px; padding: 6px 14px; }
+.catrow .fixed { flex: none; width: 92px; text-align: center; font-size: 0.8rem; }
+.sheet .catadd { display: flex; gap: 8px; margin: 0; max-width: none; }
+.catadd input { flex: 1; min-width: 0; }
 
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 30;
@@ -502,6 +511,9 @@ details.help ol { margin: 0 0 12px; padding-left: 22px; display: grid; gap: 6px;
   </section>
 
   <div class="palette-row">
+    <button type="button" class="btn ghost" id="openCats">Editar categorías</button>
+  </div>
+  <div class="palette-row">
     <label for="palette" class="sub" style="font-weight:700">Colores de la página</label>
     <select id="palette">
       <option value="pastel">Pastel</option>
@@ -584,13 +596,38 @@ details.help ol { margin: 0 0 12px; padding-left: 22px; display: grid; gap: 6px;
   </form>
 </div>
 
+<!-- Panel para editar categorías -->
+<div class="sheet-bg" id="catBg" hidden></div>
+<div class="sheet" id="catSheet" role="dialog" aria-modal="true" aria-labelledby="catTitle" hidden>
+  <div class="catwrap">
+    <div class="head">
+      <h2 id="catTitle">Editar categorías</h2>
+      <button type="button" class="round" id="closeCats" aria-label="Cerrar">×</button>
+    </div>
+    <p class="sub">Tocá un nombre para cambiarlo. Si borrás una categoría, lo que ya anotaste ahí no se pierde: pasa a Otros gastos u Otros ingresos.</p>
+    <h3>Gastos</h3>
+    <div class="catlist" id="catListG"></div>
+    <form class="catadd" data-t="g" novalidate>
+      <input type="text" maxlength="30" placeholder="Nueva categoría de gasto" aria-label="Nombre de la nueva categoría de gasto">
+      <button type="submit" class="btn">Agregar</button>
+    </form>
+    <h3>Ingresos</h3>
+    <div class="catlist" id="catListI"></div>
+    <form class="catadd" data-t="i" novalidate>
+      <input type="text" maxlength="30" placeholder="Nueva categoría de ingreso" aria-label="Nombre de la nueva categoría de ingreso">
+      <button type="submit" class="btn">Agregar</button>
+    </form>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script>
 (() => {
-const CATS_G = [
+const BASE_G = [
   { id: "casa",   n: "Casa",          h: "alquiler, expensas, luz, gas, agua, internet", k: "nec", c: "#5d78ad" },
-  { id: "super",  n: "Supermercado",  h: "comida, almacén, verdulería, farmacia", k: "nec", c: "#5fae96" },
+  { id: "super",  n: "Supermercado",  h: "comida, almacén, verdulería", k: "nec", c: "#5fae96" },
+  { id: "salud",  n: "Salud",         h: "psicólogo, farmacia, medicamentos", k: "nec", c: "#e39b8b" },
   { id: "trans",  n: "Transporte",    h: "nafta, seguro del auto, colectivo, Uber, taxi", k: "nec", c: "#6f9cbd" },
   { id: "tarj",   n: "Tarjetas",      h: "resumen, cuotas, préstamos", k: "nec", c: "#8a4566" },
   { id: "salir",  n: "Salidas",       h: "comer afuera, delivery, bares", k: "gus", c: "#d895b4" },
@@ -599,14 +636,51 @@ const CATS_G = [
   { id: "otros",  n: "Otros gastos",  h: "ropa, peluquería y lo demás", k: "gus", c: "#9aa5b8" },
   { id: "ahorro", n: "Ahorro",        h: "lo que separás para guardar", k: "aho", c: "#2f6b57" },
 ];
-const CATS_I = [
+const BASE_I = [
   { id: "sueldo", n: "Sueldo",         h: "lo que cobrás por tu trabajo", c: "#2f6b57" },
   { id: "otrosi", n: "Otros ingresos", h: "changas, ventas, ayudas, regalos", c: "#5fae96" },
 ];
-const CAT = Object.fromEntries([...CATS_G, ...CATS_I].map(c => [c.id, c]));
+// No se pueden borrar: ahí caen los movimientos de las categorías borradas, y Ahorro mueve los objetivos
+const FIXED = ["ahorro", "otros", "otrosi"];
+const NEW_COLORS = ["#c9a0dc", "#f2b880", "#a3c4bc", "#e8a0a0", "#b5c98e", "#8fb3d9", "#e0c36b", "#d4a5a5"];
+// Categorías propias de cada persona: {names: {id: nombre nuevo}, added: [{id, n, t: "g" | "i", c}], gone: [ids borrados]}
+// Lo anotado en una categoría borrada no se toca: se muestra en Otros gastos u Otros ingresos
+function cleanCats(x) {
+  x = x || {};
+  const names = {};
+  for (const [id, n] of Object.entries(x.names || {})) if (typeof n === "string" && n.trim()) names[String(id)] = n.trim().slice(0, 30);
+  const added = (Array.isArray(x.added) ? x.added : []).filter(c => c && c.id && typeof c.n === "string" && c.n.trim() && (c.t === "g" || c.t === "i"))
+    .map(c => ({ id: String(c.id), n: c.n.trim().slice(0, 30), t: c.t, c: /^#[0-9a-f]{6}$/i.test(c.c || "") ? c.c : "#9aa5b8" }));
+  const gone = [...new Set((Array.isArray(x.gone) ? x.gone : []).map(String))].filter(id => !FIXED.includes(id));
+  return { names, added, gone };
+}
+const hasCatChanges = c => Object.keys(c.names).length > 0 || c.added.length > 0 || c.gone.length > 0;
+let CATS_G = [], CATS_I = [], CAT = {}, ALLCAT = {};
+function applyCats(cc) {
+  cc = cc || cleanCats();
+  const mk = t => c => ({ h: "", k: t === "g" ? "gus" : undefined, ...c, t, n: cc.names[c.id] || c.n });
+  const mine = t => cc.added.filter(c => c.t === t).map(mk(t));
+  const all = [
+    ...BASE_G.filter(c => !["otros", "ahorro"].includes(c.id)).map(mk("g")), ...mine("g"),
+    ...BASE_G.filter(c => ["otros", "ahorro"].includes(c.id)).map(mk("g")),
+    ...BASE_I.filter(c => c.id !== "otrosi").map(mk("i")), ...mine("i"), mk("i")(BASE_I.find(c => c.id === "otrosi")),
+  ];
+  ALLCAT = Object.fromEntries(all.map(c => [c.id, c]));
+  const shownCats = all.filter(c => !cc.gone.includes(c.id));
+  CATS_G = shownCats.filter(c => c.t === "g");
+  CATS_I = shownCats.filter(c => c.t === "i");
+  CAT = Object.fromEntries(shownCats.map(c => [c.id, c]));
+  const sel = document.getElementById("fCat");
+  if (sel) sel.innerHTML = ""; // el filtro de Movimientos se vuelve a armar con los nombres nuevos
+}
+applyCats();
 // Categorías de la primera versión, para que lo ya anotado caiga en las nuevas
-const ALIAS = { serv: "casa", deuda: "tarj", salud: "super", edu: "otros", ropa: "otros", subs: "ocio", extra: "otrosi", ventas: "otrosi", ayuda: "otrosi" };
-const catOf = id => CAT[ALIAS[id] || id] || CAT.otros;
+const ALIAS = { serv: "casa", deuda: "tarj", edu: "otros", ropa: "otros", subs: "ocio", extra: "otrosi", ventas: "otrosi", ayuda: "otrosi" };
+const catOf = id => {
+  const c = ALLCAT[ALIAS[id] || id];
+  if (!c) return CAT.otros;
+  return CAT[c.id] || CAT[c.t === "i" ? "otrosi" : "otros"];
+};
 // Objetivos de ahorro: {id, name, target, by: "AAAA-MM" o "", cur: "ARS" | "USD", where, adj}
 // adj = lo que cambió el saldo por intereses o ajustes, en la moneda del objetivo
 function cleanGoals(list) {
@@ -631,28 +705,39 @@ function cleanSettings(s) {
 // Palabras que ubican solo un gasto en su categoría
 const KEYWORDS = {
   casa: "alquiler expensas luz gas agua internet wifi celular telefono cable abl municipal impuesto arreglo plomero electricista gasista edenor edesur metrogas aysa movistar personal claro fibertel telecentro mueble ferreteria garrafa",
-  super: "super supermercado almacen verduleria verdura fruta carniceria carne panaderia pan chino coto dia carrefour jumbo disco vea changomas fiambreria dietetica mercado feria polleria pollo comida limpieza leche farmacia remedio remedios medicamento perfumeria",
+  super: "super supermercado almacen verduleria verdura fruta carniceria carne panaderia pan chino coto dia carrefour jumbo disco vea changomas fiambreria dietetica mercado feria polleria pollo comida limpieza leche perfumeria",
+  salud: "psicologo psicologa psicolog psicoanalista terapia terapeuta psiquiatra farmacia farmacity remedio remedios medicamento medicamentos medico medica dentista odontologo kinesiologo kinesiologia oculista consulta analisis prepaga osde swiss galeno omint medife",
   tarj: "tarjeta visa master mastercard amex naranja cabal resumen cuota prestamo credito deuda banco",
   salir: "salida salidas restaurante resto bar cena almuerzo delivery pedidosya rappi pizza cafe cafeteria helado cerveza birra boliche parrilla sushi empanada hamburguesa mcdonald afuera merienda",
   ejer: "gimnasio gym pilates yoga crossfit funcional natacion pileta padel paddle tenis zumba spinning entrenador trainer entrenamiento",
   ocio: "cine teatro netflix spotify disney hbo prime youtube juego regalo cumple cumpleanos viaje vacaciones hobby libro recital show entrada futbol club streaming suscripcion",
   ahorro: "ahorro ahorrar plazo dolar dolares inversion fci",
   trans: "nafta combustible gasoil ypf shell axion colectivo bondi sube subte tren taxi uber cabify didi remis peaje estacionamiento cochera seguro auto moto patente vtv mecanico gomeria service",
-  otros: "medico dentista ropa zapatillas peluqueria",
+  otros: "ropa zapatillas peluqueria",
 };
 // Orden de búsqueda: lo más específico primero ("comida afuera" es Salidas, no Supermercado)
-const KW = ["salir", "ejer", "trans", "tarj", "ocio", "ahorro", "otros", "casa", "super"].flatMap(id => KEYWORDS[id].split(" ").map(w => [w, id]));
+const KW = ["salud", "salir", "ejer", "trans", "tarj", "ocio", "ahorro", "otros", "casa", "super"].flatMap(id => KEYWORDS[id].split(" ").map(w => [w, id]));
 const norm = s => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9ñ ]/g, " ").replace(/\s+/g, " ").trim();
 function guessCat(note) {
   const n = norm(note);
   if (!n) return null;
+  const words = n.split(" ");
+  let kw = null;
+  // Las categorías que agregó la persona se reconocen por su nombre ("veterinaria" va a "Veterinaria")
+  for (const c of CATS_G.filter(c => !BASE_G.some(b => b.id === c.id))) {
+    const cw = norm(c.n).split(" ").filter(w => w.length > 3);
+    if (cw.some(w => words.some(x => x === w || x.startsWith(w)))) { kw = c.id; break; }
+  }
+  if (!kw) for (const [w, id] of KW) if (words.some(x => x === w || (w.length > 3 && x.startsWith(w)))) { kw = catOf(id).id; break; }
   // Primero lo que la persona ya anotó antes con el mismo nombre
   for (const m of Object.values(state.months)) for (const it of m.items || []) {
-    if (it.t === "g" && norm(it.note || "") === n) return catOf(it.cat).id;
+    if (it.t === "g" && norm(it.note || "") === n) {
+      const prev = catOf(it.cat).id;
+      // Antes no existía Salud: farmacia o médico anotados en Supermercado u Otros ahora van a Salud
+      return kw === "salud" && (prev === "super" || prev === "otros") ? "salud" : prev;
+    }
   }
-  const words = n.split(" ");
-  for (const [w, id] of KW) if (words.some(x => x === w || (w.length > 3 && x.startsWith(w)))) return id;
-  return null;
+  return kw;
 }
 
 const $ = s => document.querySelector(s);
@@ -677,6 +762,8 @@ const monthName = k => {
 const shiftKey = (k, d) => { const [y, m] = k.split("-").map(Number); return keyOf(new Date(y, m - 1 + d, 1)); };
 const daysIn = k => { const [y, m] = k.split("-").map(Number); return new Date(y, m, 0).getDate(); };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+// "casa, supermercado y salud", con los nombres de las categorías en minúscula
+const listY = cats => { const n = cats.map(c => c.n.toLowerCase()); return n.length > 1 ? n.slice(0, -1).join(", ") + " y " + n[n.length - 1] : n[0] || ""; };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // Pone el punto de los miles mientras se escribe ("1234567,5" → "1.234.567,5")
@@ -710,7 +797,7 @@ function parseAmount(raw) {
   return /^\d+(\.\d+)?$/.test(s) ? parseFloat(s) : NaN;
 }
 
-let state = { months: {}, goals: [], cards: [], settings: cleanSettings() };
+let state = { months: {}, goals: [], cards: [], settings: cleanSettings(), cats: cleanCats() };
 let demo = false;
 let cur = todayKey;
 let tab = "mes";
@@ -739,7 +826,7 @@ function demoState() {
     mk(todayKey, 11, "g", "salir", 34000, "Cena con amigos"),
     mk(todayKey, 12, "i", "otrosi", 95000, "Arreglo de computadora"),
     mk(todayKey, 14, "g", "super", 38200, "Verdulería"),
-    mk(todayKey, 16, "g", "super", 27500, "Farmacia"),
+    mk(todayKey, 16, "g", "salud", 27500, "Farmacia"),
     mk(todayKey, 20, "g", "salir", 21000, "Delivery"),
   ].filter(x => +x.d.slice(8) <= Math.max(nowDay, 5));
   const prevItems = [
@@ -776,13 +863,14 @@ function useLocal() {
   let ok = true;
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) { const p = JSON.parse(raw); state = { months: p.months || {}, goals: cleanGoals(p.goals), cards: cleanCards(p.cards), settings: cleanSettings(p.settings) }; }
+    if (raw) { const p = JSON.parse(raw); state = { months: p.months || {}, goals: cleanGoals(p.goals), cards: cleanCards(p.cards), settings: cleanSettings(p.settings), cats: cleanCats(p.cats) }; }
   } catch (e) { ok = false; }
+  applyCats(state.cats);
   const save = () => {
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
     catch (e) { toast("No se pudo guardar en este navegador."); }
   };
-  store = { saveMonth: save, saveGoals: save, saveCards: save, saveSettings: save };
+  store = { saveMonth: save, saveGoals: save, saveCards: save, saveSettings: save, saveCats: save };
   setStatus(ok ? "Guardado en este dispositivo" : "No se guarda al cerrar");
   demo = !hasData(state);
   ready();
@@ -806,15 +894,17 @@ async function initStore() {
     const col = db.collection("data/users/" + id);
     let first = true;
     col.onSnapshot(snap => {
-      const months = {}; let goals = [], cards = [], settings = cleanSettings();
+      const months = {}; let goals = [], cards = [], settings = cleanSettings(), cats = cleanCats();
       snap.docs.forEach(d => {
         const v = d.data() || {};
         if (d.id === "goals") goals = cleanGoals(v.list);
         else if (d.id === "cards") cards = cleanCards(v.list);
         else if (d.id === "settings") settings = cleanSettings(v);
+        else if (d.id === "cats") cats = cleanCats(v);
         else if (d.id.startsWith("m-")) months[d.id.slice(2)] = { items: [...(v.items || [])] };
       });
-      state = { months, goals, cards, settings };
+      state = { months, goals, cards, settings, cats };
+      applyCats(cats);
       if (first) { demo = !hasData(state); first = false; ready(); }
       else { if (hasData(state)) demo = false; render(); }
     }, () => { setStatus("Sin conexión"); toast("Se cortó la conexión. Recargá la página."); });
@@ -823,6 +913,7 @@ async function initStore() {
       saveGoals: () => queue("goals", () => col.doc("goals").set({ list: state.goals })),
       saveCards: () => queue("cards", () => col.doc("cards").set({ list: state.cards })),
       saveSettings: () => queue("settings", () => col.doc("settings").set(state.settings)),
+      saveCats: () => queue("cats", () => col.doc("cats").set(state.cats)),
     };
     setStatus("Guardado en tu cuenta");
   } catch (e) { useLocal(); }
@@ -926,8 +1017,8 @@ function renderMonth(src) {
   if (s.inc > 0) {
     const savTotal = s.sav + Math.max(0, s.left);
     const rows = [
-      { n: "Necesidades", d: "casa, supermercado, transporte y tarjetas", v: s.byKind.nec / s.inc, goal: 0.5, up: false, c: "var(--accent)" },
-      { n: "Gustos y otros", d: "salidas, ocio, ejercicio y otros gastos", v: s.byKind.gus / s.inc, goal: 0.3, up: false, c: "var(--warn)" },
+      { n: "Necesidades", d: listY(CATS_G.filter(c => c.k === "nec")), v: s.byKind.nec / s.inc, goal: 0.5, up: false, c: "var(--accent)" },
+      { n: "Gustos y otros", d: listY(CATS_G.filter(c => c.k === "gus")), v: s.byKind.gus / s.inc, goal: 0.3, up: false, c: "var(--warn)" },
       { n: "Ahorro y lo que sobra", d: "lo ahorrado más lo que te queda", v: savTotal / s.inc, goal: 0.2, up: true, c: "var(--in)" },
     ];
     $("#rule").innerHTML = rows.map(r => {
@@ -937,7 +1028,7 @@ function renderMonth(src) {
       return `<div class="cat">
         <div class="row"><span class="name"><strong>${r.n}</strong> ${tag}</span><strong class="num">${pct(r.v)} <span class="sub">/ meta ${r.up ? "más de" : "hasta"} ${pct(r.goal)}</span></strong></div>
         <div class="bar"><i style="width:${Math.min(100, r.v * 100)}%;background:${r.c}"></i><b style="left:calc(${r.goal * 100}% - 2px)"></b></div>
-        <div class="sub">${r.d}</div>
+        <div class="sub">${esc(r.d)}</div>
       </div>`;
     }).join("");
   } else {
@@ -1052,8 +1143,8 @@ function renderList(src) {
   const sel = $("#fCat");
   if (!sel.options.length) {
     sel.innerHTML = `<option value="">Todo</option><option value="_g">Solo gastos</option><option value="_i">Solo ingresos</option>` +
-      `<optgroup label="Gastos">${CATS_G.map(c => `<option value="${c.id}">${c.n}</option>`).join("")}</optgroup>` +
-      `<optgroup label="Ingresos">${CATS_I.map(c => `<option value="${c.id}">${c.n}</option>`).join("")}</optgroup>`;
+      `<optgroup label="Gastos">${CATS_G.map(c => `<option value="${c.id}">${esc(c.n)}</option>`).join("")}</optgroup>` +
+      `<optgroup label="Ingresos">${CATS_I.map(c => `<option value="${c.id}">${esc(c.n)}</option>`).join("")}</optgroup>`;
   }
   const f = sel.value;
   const items = monthStats(src, cur).items.filter(i => !f || (f === "_g" ? i.t === "g" : f === "_i" ? i.t === "i" : catOf(i.cat).id === f))
@@ -1321,7 +1412,7 @@ function drawChips() {
   if (form.t === "g") {
     if (!$("#fNote").value.trim()) hint = "Escribí qué fue y la ubicamos sola en una categoría.";
     else if (form.manual) hint = "Elegiste " + catOf(form.cat).n + ".";
-    else if (form.cat === "otros" && form.auto === false) hint = "No supimos dónde va, así que la pusimos en Otros gastos. Si querés, tocá otra.";
+    else if (form.cat === "otros" && form.auto === false) hint = "No supimos dónde va, así que la pusimos en " + catOf("otros").n + ". Si querés, tocá otra.";
     else hint = "La pusimos en " + catOf(form.cat).n + ". Si no es, tocá otra.";
   }
   $("#catHint").textContent = hint;
@@ -1338,7 +1429,7 @@ function drawChips() {
   paintUsd();
   paintPay();
   $("#chips").innerHTML = list.map(c => `<button type="button" class="chip" data-cat="${c.id}" aria-pressed="${form.cat === c.id}">
-    <b><span class="dot" style="background:${c.c}"></span>${c.n}</b><small>${c.h}</small></button>`).join("");
+    <b><span class="dot" style="background:${c.c}"></span>${esc(c.n)}</b>${c.h ? `<small>${esc(c.h)}</small>` : ""}</button>`).join("");
 }
 // Un objetivo en dólares pide los pesos usados y los dólares comprados
 function usdGoalSelected() {
@@ -1613,7 +1704,7 @@ async function saveFile(filename, blob, okMsg) {
 /* ---------- Copia de seguridad ---------- */
 function backup() {
   if (demo || !hasData(state)) { toast("Todavía no anotaste nada para guardar."); return; }
-  const data = JSON.stringify({ app: "cuentas-claras", v: 4, fecha: todayISO, months: state.months, goals: state.goals, cards: state.cards, settings: state.settings });
+  const data = JSON.stringify({ app: "cuentas-claras", v: 4, fecha: todayISO, months: state.months, goals: state.goals, cards: state.cards, settings: state.settings, cats: state.cats });
   saveFile("Copia Cuentas Claras " + todayISO + ".json", new Blob([data], { type: "application/json" }), "Listo, se descargó la copia. Guardala en un lugar seguro.");
 }
 
@@ -1649,6 +1740,16 @@ function restore(text) {
   const newCards = cleanCards(p.cards).filter(c => !haveCards.has(c.id));
   if (newCards.length) { state.cards = [...state.cards, ...newCards]; store.saveCards(); added += newCards.length; }
   if (!state.settings.auto && p.settings && p.settings.auto) { state.settings = cleanSettings(p.settings); store.saveSettings(); }
+  // Categorías: se suman las de la copia sin pisar los nombres que ya cambiaste acá
+  if (p.cats) {
+    const mine = state.cats, theirs = cleanCats(p.cats);
+    const merged = cleanCats({
+      names: { ...theirs.names, ...mine.names },
+      added: [...mine.added, ...theirs.added.filter(c => !mine.added.some(m => m.id === c.id))],
+      gone: hasCatChanges(mine) ? mine.gone : theirs.gone,
+    });
+    if (JSON.stringify(merged) !== JSON.stringify(mine)) { state.cats = merged; applyCats(merged); store.saveCats(); }
+  }
   render();
   toast(added ? `Listo, recuperamos ${added} movimiento${added === 1 ? "" : "s"}.` : "Listo. Ya tenías todo lo que había en la copia.");
 }
@@ -1806,6 +1907,90 @@ $("#gDel").addEventListener("click", () => {
 
 /* ---------- Paletas ---------- */
 // Pastel es la del CSS; las demás pisan los mismos tokens (iguales a Inversiones Claras).
+/* ---------- Editar categorías ---------- */
+function drawCatList() {
+  const row = c => `<div class="catrow">
+      <span class="dot" style="background:${c.c}"></span>
+      <input type="text" maxlength="30" value="${esc(c.n)}" data-catname="${esc(c.id)}" aria-label="Nombre de la categoría ${esc(c.n)}">
+      ${FIXED.includes(c.id) ? `<span class="sub fixed">No se borra</span>` : `<button type="button" class="btn danger" data-delcat="${esc(c.id)}">Borrar</button>`}
+    </div>`;
+  $("#catListG").innerHTML = CATS_G.map(row).join("");
+  $("#catListI").innerHTML = CATS_I.map(row).join("");
+}
+function openCats() {
+  drawCatList();
+  $("#catSheet").hidden = false; $("#catBg").hidden = false;
+}
+function closeCats() { $("#catSheet").hidden = true; $("#catBg").hidden = true; }
+function saveCats(cats, msg, redraw = true) {
+  state.cats = cleanCats(cats);
+  applyCats(state.cats);
+  if (store) store.saveCats();
+  if (redraw) drawCatList();
+  render();
+  if (msg) toast(msg);
+}
+$("#openCats").addEventListener("click", openCats);
+$("#closeCats").addEventListener("click", closeCats);
+$("#catBg").addEventListener("click", closeCats);
+// Cambiar el nombre: se guarda al salir del campo o al tocar Enter
+$("#catSheet").addEventListener("change", e => {
+  const inp = e.target.closest("[data-catname]");
+  if (!inp) return;
+  const id = inp.dataset.catname, c = CAT[id];
+  if (!c) return;
+  const n = inp.value.trim().replace(/\s+/g, " ");
+  if (!n) { inp.value = c.n; toast("La categoría tiene que tener un nombre."); return; }
+  if (n === c.n) return;
+  if ([...CATS_G, ...CATS_I].some(x => x.id !== id && x.t === c.t && norm(x.n) === norm(n))) { inp.value = c.n; toast("Ya tenés una categoría con ese nombre."); return; }
+  const cats = JSON.parse(JSON.stringify(state.cats));
+  const mine = cats.added.find(x => x.id === id);
+  if (mine) mine.n = n;
+  else if (n === [...BASE_G, ...BASE_I].find(b => b.id === id).n) delete cats.names[id];
+  else cats.names[id] = n;
+  inp.value = n;
+  saveCats(cats, `Listo, ahora se llama ${n}.`, false);
+});
+$("#catSheet").addEventListener("keydown", e => {
+  if (e.key === "Enter" && e.target.closest("[data-catname]")) { e.preventDefault(); e.target.blur(); }
+});
+// Borrar: hay que tocar dos veces, como en los objetivos
+$("#catSheet").addEventListener("click", e => {
+  const b = e.target.closest("[data-delcat]");
+  if (!b) return;
+  const id = b.dataset.delcat, c = CAT[id];
+  if (!c || FIXED.includes(id)) return;
+  if (!b.dataset.sure) {
+    b.dataset.sure = "1"; b.textContent = "¿Seguro?";
+    setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = "Borrar"; } }, 4000);
+    return;
+  }
+  const cats = JSON.parse(JSON.stringify(state.cats));
+  if (cats.added.some(x => x.id === id)) {
+    // Si nunca se usó, se borra del todo; si tiene movimientos, se oculta y lo anotado pasa a Otros
+    const used = Object.values(state.months).some(m => (m.items || []).some(i => i.cat === id)) || state.cards.some(p => p.cat === id);
+    if (used) cats.gone.push(id); else cats.added = cats.added.filter(x => x.id !== id);
+  } else cats.gone.push(id);
+  const to = CAT[c.t === "i" ? "otrosi" : "otros"].n;
+  saveCats(cats, `Borraste ${c.n}. Lo que tenías anotado ahí ahora está en ${to}.`);
+});
+// Agregar
+document.querySelectorAll(".catadd").forEach(f => f.addEventListener("submit", e => {
+  e.preventDefault();
+  const inp = f.querySelector("input"), t = f.dataset.t;
+  const n = inp.value.trim().replace(/\s+/g, " ");
+  if (!n) { inp.focus(); toast("Escribí el nombre de la categoría."); return; }
+  const list = t === "g" ? CATS_G : CATS_I;
+  if (list.some(x => norm(x.n) === norm(n))) { toast("Ya tenés una categoría con ese nombre."); return; }
+  const cats = JSON.parse(JSON.stringify(state.cats));
+  // Si es una que habías borrado, vuelve con todo lo que tenía anotado
+  const back = Object.values(ALLCAT).find(x => x.t === t && cats.gone.includes(x.id) && norm(x.n) === norm(n));
+  if (back) cats.gone = cats.gone.filter(id => id !== back.id);
+  else cats.added.push({ id: "u-" + uid(), n, t, c: NEW_COLORS[cats.added.length % NEW_COLORS.length] });
+  inp.value = "";
+  saveCats(cats, back ? `Volvió ${back.n}, con lo que tenías anotado.` : `Agregaste ${n}.`);
+}));
+
 const PALETAS = {
   pastel: {},
   ciruela: {peri: "#6b4e71", sky: "#b8a1c9", mint: "#8aa39b", sage: "#f3eff6", rose: "#e6c9a8", bg: "#f8f6f9", surface: "#ffffff", ink: "#2a2230", muted: "#675d6d", line: "#e7e1ea", accent: "#6b4e71", in: "#4d7366", out: "#a54552", save: "#6b4e71", warn: "#9a6a1f", soft: "#f0ebf2"},
