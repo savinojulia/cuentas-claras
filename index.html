@@ -141,6 +141,18 @@ button { cursor: pointer; }
 
 /* Barras por categoría */
 .cats { display: grid; gap: 12px; }
+.pctag { margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--soft); color: var(--ink); font-size: 0.85rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Gráfico circular del mes */
+.pie { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr); gap: 18px; align-items: center; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.pie svg { width: 100%; height: auto; display: block; }
+.pie .ring { fill: none; stroke-width: 22; }
+.pie .mid1 { font-size: 13px; fill: var(--muted); }
+.pie .mid2 { font-size: 17px; font-weight: 800; fill: var(--ink); }
+.pie ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pie li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pie li .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pie li strong { font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) { .pie { grid-template-columns: minmax(0, 1fr); justify-items: center; } .pie svg { max-width: 210px; } .pie ul { width: 100%; } }
 .cat { display: grid; gap: 4px; }
 .cat .row { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .cat .name { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -280,6 +292,13 @@ details.help ol { margin: 0 0 12px; padding-left: 22px; display: grid; gap: 6px;
 .catrow input { flex: 1; min-width: 0; }
 .catrow .btn { flex: none; min-height: 44px; padding: 6px 14px; }
 .catrow .fixed { flex: none; width: 92px; text-align: center; font-size: 0.8rem; }
+.catitem { display: grid; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.catkw { margin-left: 22px; }
+.catkw summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; padding: 6px 0; min-height: 32px; overflow-wrap: anywhere; }
+.catkw[open] summary { color: var(--ink); font-weight: 700; }
+.catkw p { margin: 2px 0 6px; font-size: 0.85rem; }
+.catkw textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 0.95rem; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); resize: vertical; }
+.linkbtn { background: none; border: 0; padding: 8px 0; color: var(--accent); font: inherit; font-size: 0.9rem; text-decoration: underline; cursor: pointer; }
 .sheet .catadd { display: flex; gap: 8px; margin: 0; max-width: none; }
 .catadd input { flex: 1; min-width: 0; }
 
@@ -358,6 +377,7 @@ details.help ol { margin: 0 0 12px; padding-left: 22px; display: grid; gap: 6px;
         <h2>Gastos del mes</h2>
         <p class="sub" id="catSub">Tus gastos del mes, de mayor a menor.</p>
       </header>
+      <div class="pie" id="catPie" hidden></div>
       <div class="cats" id="catBars"></div>
     </article>
 
@@ -614,7 +634,7 @@ details.help ol { margin: 0 0 12px; padding-left: 22px; display: grid; gap: 6px;
       <h2 id="catTitle">Editar categorías</h2>
       <button type="button" class="round" id="closeCats" aria-label="Cerrar">×</button>
     </div>
-    <p class="sub">Tocá un nombre para cambiarlo. Si borrás una categoría, lo que ya anotaste ahí no se pierde: pasa a Otros gastos u Otros ingresos.</p>
+    <p class="sub">Tocá un nombre para cambiarlo. En “Palabras clave” elegís qué palabras mandan un gasto solo a cada categoría. Si borrás una categoría, lo que ya anotaste ahí no se pierde: pasa a Otros gastos u Otros ingresos.</p>
     <h3>Gastos</h3>
     <div class="catlist" id="catListG"></div>
     <form class="catadd" data-t="g" novalidate>
@@ -653,8 +673,11 @@ const BASE_I = [
 // No se pueden borrar: ahí caen los movimientos de las categorías borradas, y Ahorro mueve los objetivos
 const FIXED = ["ahorro", "otros", "otrosi"];
 const NEW_COLORS = ["#c9a0dc", "#f2b880", "#a3c4bc", "#e8a0a0", "#b5c98e", "#8fb3d9", "#e0c36b", "#d4a5a5"];
-// Categorías propias de cada persona: {names: {id: nombre nuevo}, added: [{id, n, t: "g" | "i", c}], gone: [ids borrados]}
+// Categorías propias de cada persona: {names: {id: nombre nuevo}, added: [{id, n, t: "g" | "i", c}], gone: [ids borrados],
+//   kw: {id: [palabras clave]} solo para las categorías de gasto cuyas palabras cambió la persona}
 // Lo anotado en una categoría borrada no se toca: se muestra en Otros gastos u Otros ingresos
+const kwWords = s => [...new Set(normKw(Array.isArray(s) ? s.join(" ") : s).split(" ").filter(Boolean))].slice(0, 150).map(w => w.slice(0, 30));
+function normKw(s) { return String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9ñ ]/g, " ").replace(/\s+/g, " ").trim(); }
 function cleanCats(x) {
   x = x || {};
   const names = {};
@@ -662,12 +685,15 @@ function cleanCats(x) {
   const added = (Array.isArray(x.added) ? x.added : []).filter(c => c && c.id && typeof c.n === "string" && c.n.trim() && (c.t === "g" || c.t === "i"))
     .map(c => ({ id: String(c.id), n: c.n.trim().slice(0, 30), t: c.t, c: /^#[0-9a-f]{6}$/i.test(c.c || "") ? c.c : "#9aa5b8" }));
   const gone = [...new Set((Array.isArray(x.gone) ? x.gone : []).map(String))].filter(id => !FIXED.includes(id));
-  return { names, added, gone };
+  const kw = {};
+  for (const [id, list] of Object.entries(x.kw && typeof x.kw === "object" ? x.kw : {})) if (Array.isArray(list)) kw[String(id)] = kwWords(list);
+  return { names, added, gone, kw };
 }
-const hasCatChanges = c => Object.keys(c.names).length > 0 || c.added.length > 0 || c.gone.length > 0;
-let CATS_G = [], CATS_I = [], CAT = {}, ALLCAT = {};
+const hasCatChanges = c => Object.keys(c.names).length > 0 || c.added.length > 0 || c.gone.length > 0 || Object.keys(c.kw).length > 0;
+let CATS_G = [], CATS_I = [], CAT = {}, ALLCAT = {}, CURCATS = null;
 function applyCats(cc) {
   cc = cc || cleanCats();
+  CURCATS = cc;
   const mk = t => c => ({ h: "", k: t === "g" ? "gus" : undefined, ...c, t, n: cc.names[c.id] || c.n });
   const mine = t => cc.added.filter(c => c.t === t).map(mk(t));
   const all = [
@@ -726,8 +752,22 @@ const KEYWORDS = {
   otros: "ropa zapatillas peluqueria",
 };
 // Orden de búsqueda: lo más específico primero ("comida afuera" es Salidas, no Supermercado)
-const KW = ["salud", "salir", "ejer", "trans", "tarj", "ocio", "ahorro", "otros", "casa", "super"].flatMap(id => KEYWORDS[id].split(" ").map(w => [w, id]));
-const norm = s => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9ñ ]/g, " ").replace(/\s+/g, " ").trim();
+const KW_ORDER = ["salud", "salir", "ejer", "trans", "tarj", "ocio", "ahorro", "otros", "casa", "super"];
+const defaultKw = id => KEYWORDS[id] ? KEYWORDS[id].split(" ") : [];
+// Las palabras de una categoría: las que puso la persona o, si no tocó nada, las de siempre
+const kwOf = id => (CURCATS && CURCATS.kw[id]) || defaultKw(id);
+// Lista [palabra, categoría] para buscar. Primero van las palabras que agregó la persona,
+// así ganan aunque la misma palabra esté en otra categoría ("pan" movido a Salidas)
+let kwCache = null, kwCacheFor = null;
+function kwList() {
+  if (kwCacheFor === CURCATS && kwCache) return kwCache;
+  const ids = [...CATS_G.filter(c => !BASE_G.some(b => b.id === c.id)).map(c => c.id), ...KW_ORDER.filter(id => CAT[id])];
+  const own = ids.flatMap(id => kwOf(id).filter(w => !defaultKw(id).includes(w)).map(w => [w, id]));
+  const rest = ids.flatMap(id => kwOf(id).map(w => [w, id]));
+  kwCache = [...own, ...rest]; kwCacheFor = CURCATS;
+  return kwCache;
+}
+const norm = normKw;
 function guessCat(note) {
   const n = norm(note);
   if (!n) return null;
@@ -738,7 +778,7 @@ function guessCat(note) {
     const cw = norm(c.n).split(" ").filter(w => w.length > 3);
     if (cw.some(w => words.some(x => x === w || x.startsWith(w)))) { kw = c.id; break; }
   }
-  if (!kw) for (const [w, id] of KW) if (words.some(x => x === w || (w.length > 3 && x.startsWith(w)))) { kw = catOf(id).id; break; }
+  if (!kw) for (const [w, id] of kwList()) if (words.some(x => x === w || (w.length > 3 && x.startsWith(w)))) { kw = catOf(id).id; break; }
   // Primero lo que la persona ya anotó antes con el mismo nombre
   for (const m of Object.values(state.months)) for (const it of m.items || []) {
     if (it.t === "g" && norm(it.note || "") === n) {
@@ -985,6 +1025,30 @@ function render() {
   renderMonth(src); renderCards(src); renderList(src); renderYear(src); renderGoals(src);
 }
 
+// Gráfico circular: las 6 categorías más gastadas con su color, y el resto junto en gris
+function drawPie(cats, total) {
+  const box = $("#catPie");
+  box.hidden = !(cats.length && total > 0);
+  if (box.hidden) { box.innerHTML = ""; return; }
+  const top = cats.slice(0, 6).map(([id, a]) => ({ n: CAT[id].n, c: CAT[id].c, a }));
+  const rest = cats.slice(6).reduce((t, [, a]) => t + a, 0);
+  if (rest > 0) top.push({ n: "Resto", c: "#b9bfca", a: rest });
+  const r = 80, C = 2 * Math.PI * r, gap = top.length > 1 ? 2 : 0;
+  let at = 0;
+  const rings = top.map(s => {
+    const len = (s.a / total) * C;
+    const draw = Math.max(0.5, len - gap);
+    const el = `<circle class="ring" cx="100" cy="100" r="${r}" stroke="${s.c}" stroke-dasharray="${draw} ${C - draw}" stroke-dashoffset="${-at}"><title>${esc(s.n)}: ${pct(s.a / total)}</title></circle>`;
+    at += len;
+    return el;
+  }).join("");
+  box.innerHTML = `<svg viewBox="0 0 200 200" role="img" aria-label="Gráfico de en qué se fue la plata del mes">
+      <g transform="rotate(-90 100 100)">${rings}</g>
+      <text x="100" y="94" text-anchor="middle" class="mid1">Salió en total</text>
+      <text x="100" y="118" text-anchor="middle" class="mid2">${esc(fmt(total))}</text>
+    </svg>
+    <ul>${top.map(s => `<li><span class="dot" style="background:${s.c}"></span><span class="n">${esc(s.n)}</span><strong>${pct(s.a / total)}</strong></li>`).join("")}</ul>`;
+}
 function renderMonth(src) {
   const s = monthStats(src, cur);
   $("#vIn").textContent = fmt(s.inc);
@@ -1015,13 +1079,14 @@ function renderMonth(src) {
   $("#catBars").innerHTML = cats.length ? cats.map(([id, a]) => {
     const c = CAT[id];
     return `<div class="cat">
-      <div class="row"><span class="name"><span class="dot" style="background:${c.c}"></span>${esc(c.n)}</span><strong class="num">${fmt(a)}</strong></div>
+      <div class="row"><span class="name"><span class="dot" style="background:${c.c}"></span>${esc(c.n)}<span class="pctag">${pct(a / total)}</span></span><strong class="num">${fmt(a)}</strong></div>
       <div class="bar"><i style="width:${(a / max) * 100}%;background:${c.c}"></i></div>
-      <div class="sub">${pct(a / total)} de lo que salió</div>
+      <div class="sub">${pct(a / total)} de todo lo que salió${s.inc > 0 ? ` · ${pct(a / s.inc)} de lo que entró` : ""}</div>
       <div class="sub">${Object.values(s.byNote[id] || {}).sort((x, y) => y.a - x.a).map(x => `${esc(x.n)} <span class="num">${fmt(x.a)}</span>`).join(" · ")}</div>
     </div>`;
   }).join("") : `<p class="muted">Cuando anotes gastos, acá vas a ver en qué categorías gastás más.</p>`;
-  $("#catSub").textContent = "Tus gastos del mes, de mayor a menor, con el detalle de lo que anotaste en cada una.";
+  drawPie(cats, total);
+  $("#catSub").textContent = "Tus gastos del mes, de mayor a menor. El porcentaje dice qué parte de todo lo que salió se fue en cada una.";
 
   // 50/30/20
   if (s.inc > 0) {
@@ -1757,6 +1822,7 @@ function restore(text) {
       names: { ...theirs.names, ...mine.names },
       added: [...mine.added, ...theirs.added.filter(c => !mine.added.some(m => m.id === c.id))],
       gone: hasCatChanges(mine) ? mine.gone : theirs.gone,
+      kw: { ...theirs.kw, ...mine.kw },
     });
     if (JSON.stringify(merged) !== JSON.stringify(mine)) { state.cats = merged; applyCats(merged); store.saveCats(); }
   }
@@ -1918,12 +1984,26 @@ $("#gDel").addEventListener("click", () => {
 /* ---------- Paletas ---------- */
 // Pastel es la del CSS; las demás pisan los mismos tokens (iguales a Inversiones Claras).
 /* ---------- Editar categorías ---------- */
+// Resumen de las palabras clave que se ve con el panel cerrado
+const kwSummary = id => {
+  const w = kwOf(id);
+  return w.length ? `Palabras clave (${w.length}): ${esc(w.slice(0, 4).join(", "))}${w.length > 4 ? "…" : ""}` : "Palabras clave: ninguna todavía";
+};
 function drawCatList() {
-  const row = c => `<div class="catrow">
+  const kwBox = c => {
+    const changed = !!state.cats.kw[c.id] && BASE_G.some(b => b.id === c.id);
+    return `<details class="catkw" data-kwfor="${esc(c.id)}">
+      <summary>${kwSummary(c.id)}</summary>
+      <p class="sub">Si en “¿Qué fue?” escribís alguna de estas palabras, el gasto va solo a ${esc(c.n)}. Separalas con comas.</p>
+      <textarea rows="5" data-catkw="${esc(c.id)}" aria-label="Palabras clave de ${esc(c.n)}" placeholder="por ejemplo: veterinaria, alimento, vacuna">${esc(kwOf(c.id).join(", "))}</textarea>
+      ${changed ? `<button type="button" class="linkbtn" data-kwreset="${esc(c.id)}">Volver a las palabras de siempre</button>` : ""}
+    </details>`;
+  };
+  const row = c => `<div class="catitem"><div class="catrow">
       <span class="dot" style="background:${c.c}"></span>
       <input type="text" maxlength="30" value="${esc(c.n)}" data-catname="${esc(c.id)}" aria-label="Nombre de la categoría ${esc(c.n)}">
       ${FIXED.includes(c.id) ? `<span class="sub fixed">No se borra</span>` : `<button type="button" class="btn danger" data-delcat="${esc(c.id)}">Borrar</button>`}
-    </div>`;
+    </div>${c.t === "g" ? kwBox(c) : ""}</div>`;
   $("#catListG").innerHTML = CATS_G.map(row).join("");
   $("#catListI").innerHTML = CATS_I.map(row).join("");
 }
@@ -1944,6 +2024,34 @@ $("#openCats").addEventListener("click", openCats);
 $("#closeCats").addEventListener("click", closeCats);
 $("#catBg").addEventListener("click", closeCats);
 // Cambiar el nombre: se guarda al salir del campo o al tocar Enter
+// Palabras clave: se guardan al salir del cuadro
+function saveKw(id, words, msg) {
+  const c = CAT[id];
+  if (!c) return;
+  const cats = JSON.parse(JSON.stringify(state.cats));
+  const def = defaultKw(id);
+  if (words === null || (def.length && words.length === def.length && words.every(w => def.includes(w)))) delete cats.kw[id];
+  else cats.kw[id] = words;
+  const open = id;
+  saveCats(cats, msg);
+  const box = document.querySelector(`[data-kwfor="${CSS.escape(open)}"]`);
+  if (box) box.open = true;
+}
+$("#catSheet").addEventListener("change", e => {
+  const ta = e.target.closest("[data-catkw]");
+  if (!ta) return;
+  const id = ta.dataset.catkw, c = CAT[id];
+  if (!c) return;
+  const words = kwWords(ta.value.replace(/,/g, " "));
+  if (words.join(" ") === kwOf(id).join(" ")) return;
+  saveKw(id, words, words.length ? `Listo, guardamos las palabras de ${c.n}.` : `${c.n} ya no tiene palabras clave.`);
+});
+$("#catSheet").addEventListener("click", e => {
+  const b = e.target.closest("[data-kwreset]");
+  if (!b) return;
+  const c = CAT[b.dataset.kwreset];
+  if (c) saveKw(c.id, null, `${c.n} volvió a tener las palabras de siempre.`);
+});
 $("#catSheet").addEventListener("change", e => {
   const inp = e.target.closest("[data-catname]");
   if (!inp) return;
